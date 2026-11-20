@@ -1,0 +1,9 @@
+# İndirilen coğrafi veriler yerelde kalır; depoya girmez.
+data/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/

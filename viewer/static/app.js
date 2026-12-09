@@ -735,7 +735,12 @@ map.on("load", () => {
     layout: { "line-cap": "round", "line-join": "round" },
     paint: {
       "line-color": colorExpression("#2563eb"),
-      "line-width": ["interpolate", ["linear"], ["zoom"], 9, 1, 13, 2, 16, 4],
+      "line-width": [
+        "interpolate", ["linear"], ["zoom"],
+        9, ["case", ["==", ["get", "mod"], "otobus"], 1, 2.6],
+        13, ["case", ["==", ["get", "mod"], "otobus"], 2, 3.6],
+        16, ["case", ["==", ["get", "mod"], "otobus"], 4, 5.5],
+      ],
       // Yüzlerce otobüs hattı uzak zoomda haritayı kapatmasın; raylı sistem hep belirgin.
       "line-opacity": [
         "interpolate", ["linear"], ["zoom"],

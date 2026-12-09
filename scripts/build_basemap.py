@@ -1,8 +1,10 @@
-"""Ankara yolları, binaları, suyu, yeşil alanı ve yer adlarını PMTiles altlığına çevirir.
+"""Yolları, binaları, suyu, yeşil alanı ve yer adlarını PMTiles altlığına çevirir.
+
+Kullanım: python scripts/build_basemap.py [ankara|istanbul]   (varsayılan ankara)
 
 Binalar zoom 14 ve 15'te, ana arterler zoom 7'den itibaren karoya girer.
 Su, arazi kullanımı ve etiketler scripts/prepare_base.py çıktısıdır; yoksa
-atlanır. Çıktı: data/ankara_basemap.pmtiles
+atlanır. Çıktı: data/{şehir}_basemap.pmtiles
 """
 
 from __future__ import annotations
@@ -26,7 +28,14 @@ from shapely.geometry import box
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
-OUTPUT = DATA / "ankara_basemap.pmtiles"
+CITIES = {
+    "ankara": {"label": "Ankara", "check": (32.854, 39.920, "Kızılay")},
+    "istanbul": {"label": "İstanbul", "check": (28.985, 41.037, "Taksim")},
+}
+CITY = sys.argv[1] if len(sys.argv) > 1 else "ankara"
+if CITY not in CITIES:
+    raise SystemExit(f"Bilinmeyen şehir: {CITY} (ankara veya istanbul)")
+OUTPUT = DATA / f"{CITY}_basemap.pmtiles"
 WORLD = 20037508.342789244
 MIN_ZOOM = 7
 MAX_ZOOM = 15
@@ -124,7 +133,7 @@ def tolerance(zoom: int, pixels: float) -> float:
 
 
 def street_mahalle() -> dict[str, str]:
-    path = DATA / "ankara_sokak.parquet"
+    path = DATA / f"{CITY}_sokak.parquet"
     if not path.is_file():
         return {}
     frame = pd.read_parquet(path, columns=["id", "mahalle"])
@@ -137,7 +146,7 @@ def street_mahalle() -> dict[str, str]:
 
 
 def building_address() -> dict[str, dict]:
-    path = DATA / "ankara_bina_adres.parquet"
+    path = DATA / f"{CITY}_bina_adres.parquet"
     if not path.is_file():
         return {}
     frame = pd.read_parquet(path, columns=["id", "mahalle", "sokak", "kapi_no", "adres"])
@@ -159,7 +168,7 @@ def building_address() -> dict[str, dict]:
 
 
 def load_roads() -> tuple[np.ndarray, np.ndarray, list[dict]]:
-    frame = gpd.read_parquet(DATA / "ankara_roads.parquet", columns=["id", "class", "names", "geometry"])
+    frame = gpd.read_parquet(DATA / f"{CITY}_roads.parquet", columns=["id", "class", "names", "geometry"])
     frame = frame[frame.geometry.notna() & ~frame.geometry.is_empty].copy()
     classes = frame["class"].astype("string").fillna("unknown").to_numpy()
     keep = np.array([ROAD_MIN_ZOOM.get(str(name), 99) <= MAX_ZOOM for name in classes])
@@ -190,7 +199,7 @@ def load_roads() -> tuple[np.ndarray, np.ndarray, list[dict]]:
 
 def load_buildings() -> tuple[np.ndarray, list[dict], tuple[float, float, float, float]]:
     frame = gpd.read_parquet(
-        DATA / "ankara_buildings.parquet",
+        DATA / f"{CITY}_buildings.parquet",
         columns=["id", "names", "has_parts", "is_underground", "geometry"],
     )
     frame = frame[frame.geometry.notna() & ~frame.geometry.is_empty]
@@ -230,7 +239,7 @@ def load_base() -> list[tuple[str, np.ndarray, np.ndarray, list[dict], set[str]]
     """(katman, geometri, min zoom, özellikler, izinli tipler) listesi."""
     layers = []
     for name in ("landuse", "water", "labels"):
-        path = DATA / f"ankara_{name}.parquet"
+        path = DATA / f"{CITY}_{name}.parquet"
         if not path.is_file():
             print(f"  {path.name} yok, {name} katmanı atlanıyor (scripts/prepare_base.py)", flush=True)
             continue
@@ -263,7 +272,7 @@ def load_base() -> list[tuple[str, np.ndarray, np.ndarray, list[dict], set[str]]
 
 
 def road_bounds_wgs84() -> tuple[float, float, float, float]:
-    frame = gpd.read_parquet(DATA / "ankara_roads.parquet", columns=["geometry"])
+    frame = gpd.read_parquet(DATA / f"{CITY}_roads.parquet", columns=["geometry"])
     return tuple(float(value) for value in frame.total_bounds)  # type: ignore[return-value]
 
 
@@ -398,8 +407,8 @@ def main() -> None:
         "center_lat_e7": int(round((south + north) / 2 * 1e7)),
     }
     metadata = {
-        "name": "Ankara",
-        "description": "Ankara yolları, binaları, suyu, yeşil alanı ve yer adları",
+        "name": CITIES[CITY]["label"],
+        "description": f"{CITIES[CITY]['label']} yolları, binaları, suyu, yeşil alanı ve yer adları",
         "attribution": "Overture Maps, OpenStreetMap",
         "vector_layers": [
             {
@@ -468,13 +477,14 @@ def verify() -> None:
             flush=True,
         )
         for zoom in (12, 14, 15):
-            tile = mercantile.tile(32.854, 39.920, zoom)
+            check_lng, check_lat, check_name = CITIES[CITY]["check"]
+            tile = mercantile.tile(check_lng, check_lat, zoom)
             raw = reader.get(zoom, tile.x, tile.y)
             if not raw:
-                raise SystemExit(f"Kızılay z{zoom} karosu boş")
+                raise SystemExit(f"{check_name} z{zoom} karosu boş")
             decoded = mapbox_vector_tile.decode(gzip.decompress(raw))
             counts = {name: len(layer["features"]) for name, layer in decoded.items()}
-            print(f"  Kızılay z{zoom}/{tile.x}/{tile.y}: {counts}", flush=True)
+            print(f"  {check_name} z{zoom}/{tile.x}/{tile.y}: {counts}", flush=True)
             if zoom >= BUILDING_ZOOM and "buildings" not in counts:
                 raise SystemExit(f"z{zoom} karosunda bina yok")
             if "roads" not in counts:

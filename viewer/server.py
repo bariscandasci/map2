@@ -639,11 +639,13 @@ def detail(city: str, item: str) -> Response:
     return Response(content=orjson.dumps(_detail(city, item)), media_type="application/json")
 
 
-@app.get("/ankara_basemap.pmtiles")
-def ankara_basemap() -> FileResponse:
-    path = DATA_DIR / "ankara_basemap.pmtiles"
+@app.get("/{city}_basemap.pmtiles")
+def basemap(city: str) -> FileResponse:
+    if city not in CITIES:
+        raise HTTPException(status_code=404, detail="Bilinmeyen şehir")
+    path = DATA_DIR / f"{city}_basemap.pmtiles"
     if not path.is_file():
-        raise HTTPException(status_code=404, detail="Ankara altlığı yok")
+        raise HTTPException(status_code=404, detail=f"{city} altlığı yok")
     return FileResponse(path, media_type="application/vnd.pmtiles")
 
 

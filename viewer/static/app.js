@@ -6,6 +6,12 @@ const CITIES = {
   istanbul: [[28.2, 40.8], [29.65, 41.4]],
 };
 
+const CITY_LABELS = { ankara: "Ankara", istanbul: "İstanbul" };
+
+function basemapUrl(city) {
+  return `pmtiles://${location.origin}/${city}_basemap.pmtiles`;
+}
+
 const LAYERS = ["duraklar", "hatlar", "places"];
 const controllers = {};
 
@@ -112,7 +118,7 @@ const map = new maplibregl.Map({
     sources: {
       basemap: {
         type: "vector",
-        url: `pmtiles://${location.origin}/ankara_basemap.pmtiles`,
+        url: basemapUrl("ankara"),
         attribution: "© Overture Maps, OpenStreetMap",
         minzoom: 7,
         maxzoom: 15,
@@ -158,7 +164,7 @@ const map = new maplibregl.Map({
         source: "basemap",
         "source-layer": "water",
         filter: ["==", ["geometry-type"], "Polygon"],
-        paint: { "fill-color": "#a9d3ec", "fill-outline-color": "#93c4e2" },
+        paint: { "fill-color": "#a9d3ec", "fill-antialias": false },
       },
       {
         id: "water-line",
@@ -834,7 +840,11 @@ map.on("load", () => {
     closeCard();
     searchInput.value = "";
     hideSuggest();
-    map.fitBounds(CITIES[event.target.value], { padding: flyPadding() });
+    const city = event.target.value;
+    document.querySelector("#panel h1").textContent = CITY_LABELS[city];
+    document.title = `${CITY_LABELS[city]} haritası`;
+    map.getSource("basemap").setUrl(basemapUrl(city));
+    map.fitBounds(CITIES[city], { padding: flyPadding() });
   });
   searchInput.addEventListener("input", () => {
     window.clearTimeout(suggestTimer);

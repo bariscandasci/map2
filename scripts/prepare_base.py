@@ -1,10 +1,12 @@
-"""Ankara altlığı için Overture su, arazi kullanımı ve yer adı katmanları.
+"""Altlık için Overture su, arazi kullanımı ve yer adı katmanları.
+
+Kullanım: python scripts/prepare_base.py [ankara|istanbul]   (varsayılan ikisi de)
 
 Overture'ün herkese açık S3 deposundan doğrudan okur (STAC kataloğu
 gerekmez). Çıktı yalnızca data/ klasörüne yazılır, EPSG:4326:
-  data/ankara_water.parquet     kind, name, geometry
-  data/ankara_landuse.parquet   kind, name, geometry
-  data/ankara_labels.parquet    kind, name, rank, geometry
+  data/{şehir}_water.parquet     kind, name, geometry
+  data/{şehir}_landuse.parquet   kind, name, geometry
+  data/{şehir}_labels.parquet    kind, name, rank, geometry
 """
 
 from __future__ import annotations
@@ -22,7 +24,11 @@ import shapely
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
-BBOX = (32.50, 39.75, 33.05, 40.12)  # prepare_overture.py ile aynı Ankara kutusu
+# prepare_overture.py ile aynı kutular (batı, güney, doğu, kuzey).
+BBOXES = {
+    "ankara": (32.50, 39.75, 33.05, 40.12),
+    "istanbul": (28.20, 40.80, 29.65, 41.40),
+}
 FALLBACK_RELEASE = "2026-11-18.0"
 BUCKET = "overturemaps-us-west-2/release"
 
@@ -80,8 +86,8 @@ def release() -> str:
     return FALLBACK_RELEASE
 
 
-def fetch(theme: str, kind: str, rel: str, columns: list[str]) -> gpd.GeoDataFrame:
-    west, south, east, north = BBOX
+def fetch(city: str, theme: str, kind: str, rel: str, columns: list[str]) -> gpd.GeoDataFrame:
+    west, south, east, north = BBOXES[city]
     system = pafs.S3FileSystem(anonymous=True, region="us-west-2")
     dataset = ds.dataset(f"{BUCKET}/{rel}/theme={theme}/type={kind}/", filesystem=system, partitioning="hive")
     box = (
@@ -107,28 +113,28 @@ def primary(value: object) -> str | None:
     return None
 
 
-def water(rel: str) -> gpd.GeoDataFrame:
-    frame = fetch("base", "water", rel, ["names", "subtype", "class"])
+def water(city: str, rel: str) -> gpd.GeoDataFrame:
+    frame = fetch(city, "base", "water", rel, ["names", "subtype", "class"])
     frame = frame[~frame["class"].isin(WATER_SKIP)].copy()
     frame["kind"] = frame["subtype"].fillna("water")
     frame["name"] = frame["names"].map(primary)
     return frame[["kind", "name", "geometry"]]
 
 
-def landuse(rel: str) -> gpd.GeoDataFrame:
-    use = fetch("base", "land_use", rel, ["names", "class"])
+def landuse(city: str, rel: str) -> gpd.GeoDataFrame:
+    use = fetch(city, "base", "land_use", rel, ["names", "class"])
     use["kind"] = use["class"].map(LAND_USE_KIND)
     use["name"] = use["names"].map(primary)
-    cover = fetch("base", "land_cover", rel, ["subtype"])
+    cover = fetch(city, "base", "land_cover", rel, ["subtype"])
     cover["kind"] = cover["subtype"].map(LAND_COVER_KIND)
     cover["name"] = None
     both = [item[["kind", "name", "geometry"]].dropna(subset=["kind"]) for item in (cover, use)]
     return pd.concat(both, ignore_index=True)  # arazi örtüsü altta, kullanımı üstte
 
 
-def labels(rel: str) -> gpd.GeoDataFrame:
+def labels(city: str, rel: str) -> gpd.GeoDataFrame:
     frame = fetch(
-        "divisions", "division", rel,
+        city, "divisions", "division", rel,
         ["names", "subtype", "class", "local_type", "population"],
     )
     rows = []
@@ -162,14 +168,19 @@ def labels(rel: str) -> gpd.GeoDataFrame:
 
 def main() -> None:
     DATA.mkdir(exist_ok=True)
+    wanted = sys.argv[1:] or list(BBOXES)
+    for city in wanted:
+        if city not in BBOXES:
+            raise SystemExit(f"Bilinmeyen şehir: {city} (ankara veya istanbul)")
     rel = release()
     print(f"Overture sürümü: {rel}")
-    for name, builder in (("water", water), ("landuse", landuse), ("labels", labels)):
-        print(f"=== {name} ===", flush=True)
-        frame = builder(rel)
-        path = DATA / f"ankara_{name}.parquet"
-        frame.to_parquet(path)
-        print(f"  {len(frame):,} kayıt -> {path.name}  {frame['kind'].value_counts().to_dict()}", flush=True)
+    for city in wanted:
+        for name, builder in (("water", water), ("landuse", landuse), ("labels", labels)):
+            print(f"=== {city} / {name} ===", flush=True)
+            frame = builder(city, rel)
+            path = DATA / f"{city}_{name}.parquet"
+            frame.to_parquet(path)
+            print(f"  {len(frame):,} kayıt -> {path.name}  {frame['kind'].value_counts().to_dict()}", flush=True)
 
 
 if __name__ == "__main__":

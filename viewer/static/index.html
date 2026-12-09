@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ankara haritası</title>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <link href="/style.css" rel="stylesheet" />
+</head>
+<body>
+  <div id="map"></div>
+  <div id="basemap-toggle" role="group" aria-label="Altlık">
+    <button type="button" data-basemap="map" class="on" aria-pressed="true">Harita</button>
+    <button type="button" data-basemap="satellite" aria-pressed="false">Uydu</button>
+  </div>
+  <aside id="panel">
+    <div id="search-wrap">
+      <h1>Ankara</h1>
+      <input id="search" type="search" placeholder="Durak, hat, sokak veya mahalle" autocomplete="off" aria-label="Haritada ara" aria-controls="suggest" />
+      <ul id="suggest" role="listbox" hidden></ul>
+    </div>
+    <article id="card" hidden>
+      <button id="card-close" type="button" aria-label="Kapat">×</button>
+      <p id="card-kind"></p>
+      <h2 id="card-title"></h2>
+      <p id="card-meta"></p>
+      <p id="card-lines-label" class="card-label">Geçen hatlar</p>
+      <div id="card-lines"></div>
+      <dl>
+        <dt>Kaynak</dt>
+        <dd id="card-source"></dd>
+        <dt>Koordinat</dt>
+        <dd id="card-coord"></dd>
+      </dl>
+    </article>
+    <label>
+      Şehir
+      <select id="city">
+        <option value="ankara">Ankara</option>
+        <option value="istanbul">İstanbul</option>
+      </select>
+    </label>
+    <fieldset>
+      <legend>Katmanlar</legend>
+      <label><input type="checkbox" data-layer="duraklar" checked /> Duraklar</label>
+      <label><input type="checkbox" data-layer="hatlar" checked /> Hatlar</label>
+      <label><input type="checkbox" data-layer="places" checked /> Okul/Hastane</label>
+    </fieldset>
+    <p id="status">Yükleniyor</p>
+  </aside>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

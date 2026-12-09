@@ -126,8 +126,57 @@ const map = new maplibregl.Map({
       },
     },
     layers: [
-      { id: "land", type: "background", paint: { "background-color": "#f3efe6" } },
+      { id: "land", type: "background", paint: { "background-color": "#f2efe9" } },
       { id: "satellite", type: "raster", source: "satellite", layout: { visibility: "none" } },
+      {
+        id: "landuse-fill",
+        type: "fill",
+        source: "basemap",
+        "source-layer": "landuse",
+        paint: {
+          "fill-color": [
+            "match", ["get", "kind"],
+            "forest", "#b9d9a8",
+            "park", "#cde7bd",
+            "grass", "#dcebcc",
+            "sports", "#c6e4c0",
+            "wetland", "#c9e2d3",
+            "cemetery", "#cfe0c9",
+            "farm", "#eeebd2",
+            "campus", "#ebe4d3",
+            "industrial", "#e7e2ea",
+            "commercial", "#f1e2dc",
+            "military", "#e9e0d9",
+            "#f3efe6",
+          ],
+          "fill-opacity": ["interpolate", ["linear"], ["zoom"], 7, 0.55, 12, 0.85, 15, 1],
+        },
+      },
+      {
+        id: "water-fill",
+        type: "fill",
+        source: "basemap",
+        "source-layer": "water",
+        filter: ["==", ["geometry-type"], "Polygon"],
+        paint: { "fill-color": "#a9d3ec", "fill-outline-color": "#93c4e2" },
+      },
+      {
+        id: "water-line",
+        type: "line",
+        source: "basemap",
+        "source-layer": "water",
+        filter: ["==", ["geometry-type"], "LineString"],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#a9d3ec",
+          "line-width": [
+            "interpolate", ["linear"], ["zoom"],
+            9, ["match", ["get", "kind"], "river", 1.2, 0.4],
+            13, ["match", ["get", "kind"], "river", 2.6, 1],
+            16, ["match", ["get", "kind"], "river", 6, 2],
+          ],
+        },
+      },
       {
         id: "building-shadow",
         type: "fill",
@@ -229,6 +278,49 @@ const map = new maplibregl.Map({
           "text-halo-blur": 0.2,
         },
       },
+      {
+        id: "place-label-minor",
+        type: "symbol",
+        source: "basemap",
+        "source-layer": "labels",
+        minzoom: 11,
+        filter: ["match", ["get", "kind"], ["semt", "semt_kucuk", "koy"], true, false],
+        layout: {
+          "text-field": ["get", "name"],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 11, 11, 14, 13, 16, 15],
+          "text-letter-spacing": 0.04,
+          "text-max-width": 7,
+          "symbol-sort-key": ["-", 0, ["get", "rank"]],
+        },
+        paint: {
+          "text-color": "#6b6459",
+          "text-halo-color": "rgba(247,244,238,0.95)",
+          "text-halo-width": 1.6,
+          "text-opacity": ["interpolate", ["linear"], ["zoom"], 16, 1, 17.5, 0],
+        },
+      },
+      {
+        id: "place-label-major",
+        type: "symbol",
+        source: "basemap",
+        "source-layer": "labels",
+        filter: ["match", ["get", "kind"], ["ilce", "sehir"], true, false],
+        layout: {
+          "text-field": ["get", "name"],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 7, 13, 10, 17, 13, 21],
+          "text-letter-spacing": 0.12,
+          "text-max-width": 8,
+          "symbol-sort-key": ["-", 0, ["get", "rank"]],
+        },
+        paint: {
+          "text-color": "#3b372f",
+          "text-halo-color": "rgba(247,244,238,0.95)",
+          "text-halo-width": 2,
+          "text-opacity": ["interpolate", ["linear"], ["zoom"], 13, 1, 15.5, 0],
+        },
+      },
     ],
   },
   bounds: CITIES.ankara,
@@ -252,6 +344,13 @@ function setBasemap(mode) {
   basemapMode = mode === "satellite" ? "satellite" : "map";
   const satellite = basemapMode === "satellite";
   map.setLayoutProperty("satellite", "visibility", satellite ? "visible" : "none");
+  for (const id of ["landuse-fill", "water-fill", "water-line"]) {
+    map.setLayoutProperty(id, "visibility", satellite ? "none" : "visible");
+  }
+  for (const id of ["place-label-minor", "place-label-major"]) {
+    map.setPaintProperty(id, "text-color", satellite ? "#ffffff" : id === "place-label-major" ? "#3b372f" : "#6b6459");
+    map.setPaintProperty(id, "text-halo-color", satellite ? "rgba(17,17,17,0.85)" : "rgba(247,244,238,0.95)");
+  }
   map.setLayoutProperty("building-shadow", "visibility", satellite ? "none" : "visible");
   map.setLayoutProperty("building-fill", "visibility", satellite ? "none" : "visible");
   map.setLayoutProperty("building-outline", "visibility", satellite ? "visible" : "none");
@@ -627,7 +726,18 @@ map.on("load", () => {
     id: "hatlar-line",
     type: "line",
     source: "hatlar",
-    paint: { "line-color": colorExpression("#2563eb"), "line-width": 2.4, "line-opacity": 0.9 },
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: {
+      "line-color": colorExpression("#2563eb"),
+      "line-width": ["interpolate", ["linear"], ["zoom"], 9, 1, 13, 2, 16, 4],
+      // Yüzlerce otobüs hattı uzak zoomda haritayı kapatmasın; raylı sistem hep belirgin.
+      "line-opacity": [
+        "interpolate", ["linear"], ["zoom"],
+        10, ["case", ["==", ["get", "mod"], "otobus"], 0.12, 0.9],
+        13, ["case", ["==", ["get", "mod"], "otobus"], 0.45, 0.9],
+        15, ["case", ["==", ["get", "mod"], "otobus"], 0.8, 0.9],
+      ],
+    },
   });
   map.addLayer({
     id: "places-circle",
@@ -645,7 +755,12 @@ map.on("load", () => {
     type: "circle",
     source: "duraklar",
     paint: {
-      "circle-radius": 4,
+      "circle-radius": [
+        "interpolate", ["linear"], ["zoom"],
+        9, ["case", ["==", ["get", "mod"], "otobus"], 0, 2.5],
+        13, ["case", ["==", ["get", "mod"], "otobus"], 2.5, 5],
+        16, ["case", ["==", ["get", "mod"], "otobus"], 5, 7],
+      ],
       "circle-color": colorExpression("#334155"),
       "circle-stroke-width": 1,
       "circle-stroke-color": "#fff",

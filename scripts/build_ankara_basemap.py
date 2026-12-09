@@ -1,7 +1,8 @@
-"""Ankara yolları ve binalarını PMTiles vektör altlığına çevirir.
+"""Ankara yolları, binaları, suyu, yeşil alanı ve yer adlarını PMTiles altlığına çevirir.
 
 Binalar zoom 14 ve 15'te, ana arterler zoom 7'den itibaren karoya girer.
-Çıktı: data/ankara_basemap.pmtiles
+Su, arazi kullanımı ve etiketler scripts/prepare_base.py çıktısıdır; yoksa
+atlanır. Çıktı: data/ankara_basemap.pmtiles
 """
 
 from __future__ import annotations
@@ -214,6 +215,53 @@ def load_buildings() -> tuple[np.ndarray, list[dict], tuple[float, float, float,
     return geoms, props, bounds  # type: ignore[return-value]
 
 
+def polygon_zoom(area: np.ndarray) -> np.ndarray:
+    zoom = np.full(len(area), 14)
+    for threshold, level in ((1.5e4, 13), (1e5, 12), (8e5, 11), (5e6, 9), (3e7, 7)):
+        zoom = np.where(area >= threshold, level, zoom)
+    return zoom
+
+
+WATER_LINE_ZOOM = {"river": 9, "canal": 12, "stream": 13}
+LABEL_ZOOM = {"sehir": 7, "ilce": 8, "semt": 11, "koy": 12, "semt_kucuk": 13}
+
+
+def load_base() -> list[tuple[str, np.ndarray, np.ndarray, list[dict], set[str]]]:
+    """(katman, geometri, min zoom, özellikler, izinli tipler) listesi."""
+    layers = []
+    for name in ("landuse", "water", "labels"):
+        path = DATA / f"ankara_{name}.parquet"
+        if not path.is_file():
+            print(f"  {path.name} yok, {name} katmanı atlanıyor (scripts/prepare_base.py)", flush=True)
+            continue
+        frame = gpd.read_parquet(path).to_crs(3857)
+        geoms = shapely.make_valid(np.asarray(frame.geometry.values, dtype=object))
+        kinds = frame["kind"].astype(str).to_numpy()
+        names = frame["name"].where(frame["name"].notna(), None).to_numpy()
+        type_id = shapely.get_type_id(geoms)
+        if name == "labels":
+            ok = type_id == 0
+            zoom = np.array([LABEL_ZOOM.get(kind, 99) for kind in kinds])
+            rank = frame["rank"].to_numpy()
+            props = [{"kind": k, "name": n, "rank": float(r)} for k, n, r in zip(kinds, names, rank)]
+            allowed = {"Point"}
+        else:
+            is_poly = np.isin(type_id, [3, 6])
+            is_line = np.isin(type_id, [1, 5])
+            ok = is_poly | is_line
+            area = shapely.area(geoms)
+            zoom = polygon_zoom(area)
+            line_zoom = np.array([WATER_LINE_ZOOM.get(kind, 14) for kind in kinds])
+            zoom = np.where(is_line, line_zoom, zoom)
+            ok &= ~(is_poly & (area < 400))
+            props = [{"kind": k, "name": n} if n else {"kind": k} for k, n in zip(kinds, names)]
+            allowed = {"Polygon", "MultiPolygon", "LineString", "MultiLineString"}
+        keep = np.flatnonzero(ok)
+        layers.append((name, geoms[keep], zoom[keep], [props[i] for i in keep], allowed))
+        print(f"  {name}: {len(keep):,}", flush=True)
+    return layers
+
+
 def road_bounds_wgs84() -> tuple[float, float, float, float]:
     frame = gpd.read_parquet(DATA / "ankara_roads.parquet", columns=["geometry"])
     return tuple(float(value) for value in frame.total_bounds)  # type: ignore[return-value]
@@ -290,17 +338,10 @@ def bucket(geoms: np.ndarray, zoom: int) -> dict[tuple[int, int], list[int]]:
 def emit_zoom(
     writer,
     zoom: int,
-    road_geoms: np.ndarray | None,
-    road_props: list[dict] | None,
-    building_geoms: np.ndarray | None,
-    building_props: list[dict] | None,
+    layers_present: list[tuple[str, np.ndarray, list[dict], set[str]]],
 ) -> int:
     started = time.perf_counter()
-    layers_present = []
-    if road_geoms is not None and len(road_geoms):
-        layers_present.append(("roads", road_geoms, road_props, {"LineString", "MultiLineString"}))
-    if building_geoms is not None and len(building_geoms):
-        layers_present.append(("buildings", building_geoms, building_props, {"Polygon", "MultiPolygon"}))
+    layers_present = [item for item in layers_present if len(item[1])]
     grouped = [(name, bucket(geoms, zoom), geoms, props, allowed) for name, geoms, props, allowed in layers_present]
     keys = set()
     for _, groups, _, _, _ in grouped:
@@ -338,6 +379,7 @@ def main() -> None:
     building_geoms = building_geoms[~empty]
     building_props = [prop for prop, gone in zip(building_props, empty) if not gone]
     print(f"  bina: {len(building_geoms):,}", flush=True)
+    base_layers = load_base()
     west, south, east, north = road_bounds_wgs84()
     bwest, bsouth, beast, bnorth = building_bounds
     west, south = min(west, bwest), min(south, bsouth)
@@ -357,7 +399,7 @@ def main() -> None:
     }
     metadata = {
         "name": "Ankara",
-        "description": "Ankara yolları ve binaları",
+        "description": "Ankara yolları, binaları, suyu, yeşil alanı ve yer adları",
         "attribution": "Overture Maps, OpenStreetMap",
         "vector_layers": [
             {
@@ -374,6 +416,12 @@ def main() -> None:
                 "maxzoom": MAX_ZOOM,
                 "fields": {"name": "String"},
             },
+            {"id": "landuse", "description": "Arazi kullanımı", "minzoom": MIN_ZOOM, "maxzoom": MAX_ZOOM,
+             "fields": {"kind": "String", "name": "String"}},
+            {"id": "water", "description": "Su", "minzoom": MIN_ZOOM, "maxzoom": MAX_ZOOM,
+             "fields": {"kind": "String", "name": "String"}},
+            {"id": "labels", "description": "Yer adları", "minzoom": MIN_ZOOM, "maxzoom": MAX_ZOOM,
+             "fields": {"kind": "String", "name": "String", "rank": "Number"}},
         ],
     }
     temporary = OUTPUT.with_suffix(".pmtiles.tmp")
@@ -387,15 +435,20 @@ def main() -> None:
             alive = ~shapely.is_empty(selected)
             selected = selected[alive]
             selected_props = [prop for prop, ok in zip([road_props[i] for i in np.flatnonzero(mask)], alive) if ok]
-            use_buildings = zoom >= BUILDING_ZOOM
-            total += emit_zoom(
-                writer,
-                zoom,
-                selected,
-                selected_props,
-                building_geoms if use_buildings else None,
-                building_props if use_buildings else None,
-            )
+            layers = [("roads", selected, selected_props, {"LineString", "MultiLineString"})]
+            if zoom >= BUILDING_ZOOM:
+                layers.append(("buildings", building_geoms, building_props, {"Polygon", "MultiPolygon"}))
+            for name, geoms, min_zoom, props, allowed in base_layers:
+                mask = min_zoom <= zoom
+                chosen = geoms[mask]
+                chosen_props = [props[i] for i in np.flatnonzero(mask)]
+                if name != "labels" and len(chosen):
+                    chosen = shapely.simplify(chosen, tolerance(zoom, 0.6), preserve_topology=True)
+                    alive = ~shapely.is_empty(chosen)
+                    chosen = chosen[alive]
+                    chosen_props = [prop for prop, ok in zip(chosen_props, alive) if ok]
+                layers.append((name, chosen, chosen_props, allowed))
+            total += emit_zoom(writer, zoom, layers)
         writer.finalize(header, metadata)
     temporary.replace(OUTPUT)
     print(f"Toplam {total} karo, {OUTPUT.stat().st_size / (1024 * 1024):.1f} MB", flush=True)

@@ -48,6 +48,7 @@ SCHEDULES: dict[str, dict] = {}
 GEOMETRY_LABELS = {
     "yola_oturtuldu": "yola oturtuldu (yol ağından hesaplandı)",
     "durak_sirasi": "durakları düz çizgiyle birleştirir (güzergâh yaklaşık)",
+    "geometri_yok": "güzergâh bilinmiyor (bu hattın durak konumları kaynak veride eksik)",
 }
 DAY_LABELS = {"hafta_ici": "Hafta içi", "cumartesi": "Cumartesi", "pazar": "Pazar"}
 

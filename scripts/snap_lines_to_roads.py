@@ -345,6 +345,15 @@ def main() -> None:
         changed += 1
         if number % 25 == 0 or number == len(todo):
             print(f"  [{number}/{len(todo)}] {code}")
+    # Hâlâ durak sırasından düz çizilmiş hatlar: koordinatlar güvenilmez (hepsi tahmini/yığılmış),
+    # uydurma çizgi göstermek yerine ilk durakta küçük bir işaret bırak (hat aranabilir kalır).
+    unknown = lines.index[lines["kaynak_dosya"] == "durak_sirasi"] if not (args.hat or args.limit) else []
+    for idx in unknown:
+        geom = lines.at[idx, "geometry"]
+        first = next(iter(geom.geoms)).coords[0] if geom.geom_type == "MultiLineString" else geom.coords[0]
+        lines.at[idx, "geometry"] = LineString([first, (first[0] + 0.00003, first[1])])
+        lines.at[idx, "kaynak_dosya"] = "geometri_yok"
+    stats["hat_guzergah_bilinmiyor"] = len(unknown)
     lines = gpd.GeoDataFrame(lines, geometry="geometry", crs=4326)
     lines.to_parquet(DATA / f"{CITY}_hatlar.parquet")
     print(f"\nBitti: {changed} hat yola oturtuldu.")

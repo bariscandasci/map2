@@ -46,8 +46,8 @@ CLASS_COST = {
     "residential": 1.05, "unclassified": 1.05, "living_street": 1.3, "service": 2.5, "unknown": 1.5,
 }
 MIN_FACTOR = min(CLASS_COST.values())
-SNAP_MAX_M = 150          # durak en yakın yola bundan uzaksa oturtma
-DETOUR = 4.0              # yol, kuş uçuşunun bu katından uzunsa vazgeç (düz çizgi bırak)
+SNAP_MAX_M = 200          # durak en yakın yola bundan uzaksa oturtma
+DETOUR = 8.0              # yol, kuş uçuşunun bu katından uzunsa vazgeç (düz çizgi bırak)
 DETOUR_SLACK_M = 3000
 MAX_EXPAND = 300_000
 
@@ -84,9 +84,34 @@ class Graph:
                 self.adj[a].append((b, cost, sid, True))
                 self.adj[b].append((a, cost, sid, False))
                 geoms.append((sid, LineString(arr)))
+        # Yalnızca en büyük bağlı yol ağı: kopuk küçük parçalara (rampa, servis ucu) oturtma
+        main = self._largest_component()
+        geoms = [
+            (sid, g) for sid, g in geoms
+            if key(*self.coords[sid][0]) in main
+        ]
         self.sids = np.array([sid for sid, _ in geoms])
         self.tree = shapely.STRtree([g for _, g in geoms])
         self.lines = {sid: g for sid, g in geoms}
+
+    def _largest_component(self) -> set:
+        seen: set = set()
+        best: set = set()
+        for root in self.adj:
+            if root in seen:
+                continue
+            comp = {root}
+            stack = [root]
+            while stack:
+                node = stack.pop()
+                for nbr, *_ in self.adj[node]:
+                    if nbr not in comp:
+                        comp.add(nbr)
+                        stack.append(nbr)
+            seen |= comp
+            if len(comp) > len(best):
+                best = comp
+        return best
 
     # --- durak oturtma -------------------------------------------------
     def snap(self, x: float, y: float):
@@ -147,9 +172,7 @@ class Graph:
                     stats["cift_yol_yok"] += 1
                     if current:
                         parts.append(current)
-                    current = []
-                    # düz çizgi: iki noktayı doğrudan bağla
-                    parts.append([np.array([previous[3], item[3]])])
+                    current = []  # düz çizgiyle uydurma: boşluk bırak
                 else:
                     current.extend(path)
                     stats["cift_oturtuldu"] += 1
@@ -158,10 +181,7 @@ class Graph:
             parts.append(current)
         out = []
         for part in parts:
-            coords = np.vstack(part)
-            keep = np.ones(len(coords), bool)
-            keep[1:] = np.any(np.abs(np.diff(coords, axis=0)) > 1e-6, axis=1)
-            coords = coords[keep]
+            coords = erase_backtracks(np.vstack(part))
             if len(coords) >= 2:
                 out.append(coords)
         return out
@@ -219,6 +239,33 @@ class Graph:
             node = prev
         pieces.reverse()
         return pieces
+
+
+def erase_backtracks(coords: np.ndarray, tol: float = 0.05, max_spur: float = 400.0) -> np.ndarray:
+    """Durağa girip aynı yoldan geri dönen KISA (<= max_spur m) sivri çıkıntıları siler.
+
+    Uzun gidiş-dönüş (aynı yoldan dönen hat) korunur."""
+    pts = [coords[0]]
+    for point in coords[1:]:
+        if np.any(np.abs(pts[-1] - point) >= tol):
+            pts.append(point)
+
+    def close(p, q) -> bool:
+        return bool(np.all(np.abs(p - q) < tol))
+
+    i = 1
+    while i < len(pts) - 1:
+        if close(pts[i - 1], pts[i + 1]):
+            m = 1
+            while i - m - 1 >= 0 and i + m + 1 < len(pts) and close(pts[i - m - 1], pts[i + m + 1]):
+                m += 1
+            length = sum(float(np.hypot(*(pts[k + 1] - pts[k]))) for k in range(i - m, i))
+            if length <= max_spur:
+                del pts[i - m + 1 : i + m + 1]
+                i = max(1, i - m)
+                continue
+        i += 1
+    return np.array(pts)
 
 
 def waypoints_for(code: str, order: pd.DataFrame, stop_xy: pd.DataFrame, stats: Counter):

@@ -268,12 +268,14 @@ def erase_backtracks(coords: np.ndarray, tol: float = 0.05, max_spur: float = 40
     return np.array(pts)
 
 
-def waypoints_for(code: str, order: pd.DataFrame, stop_xy: pd.DataFrame, stats: Counter):
-    """Resmi sıradaki GERÇEK konumlu duraklar -> (boylam, enlem) parçaları (hatalı noktalar ayıklı)."""
+def waypoints_for(code: str, order: pd.DataFrame, stop_xy: pd.DataFrame, stats: Counter, estimated: bool = False):
+    """Resmi sıradaki durak konumları -> (boylam, enlem) parçaları (hatalı noktalar ayıklı).
+
+    estimated=False: yalnızca GERÇEK konumlu duraklar; True: tahmini olanlar da dahil."""
     rows = order[order["kod"] == code].sort_values("sira")
     points = []
     for no in rows["durak_no"]:
-        if no in stop_xy.index and stop_xy.at[no, "konum"] == "gercek":
+        if no in stop_xy.index and (estimated or stop_xy.at[no, "konum"] == "gercek"):
             point = (stop_xy.at[no, "lon"], stop_xy.at[no, "lat"])
             if not points or points[-1] != point:
                 points.append(point)
@@ -322,6 +324,10 @@ def main() -> None:
     for number, idx in enumerate(todo, 1):
         code = str(lines.at[idx, "kod"])
         parts = waypoints_for(code, order, stop_xy, stats)
+        if not parts:  # yeterli gerçek durak yok: tahmini konumlu duraklarla dene
+            parts = waypoints_for(code, order, stop_xy, stats, estimated=True)
+            if parts:
+                stats["hat_tahmini_duraklarla"] += 1
         pieces = []
         for part in parts:
             utm = gpd.GeoSeries([Point(p) for p in part], crs=4326).to_crs(UTM)

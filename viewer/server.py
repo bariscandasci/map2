@@ -56,6 +56,7 @@ MODE_LABELS = {
 SOURCE_LABELS = {
     "overpass": "OpenStreetMap",
     "ckan": "İBB açık veri",
+    "ego": "EGO Genel Müdürlüğü (arşiv)",
 }
 
 app = FastAPI(title="Yerel harita")

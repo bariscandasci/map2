@@ -49,7 +49,8 @@ KIZILAY = (32.854, 39.921)
 MAX_RADIUS_KM = 130   # Ankara il sınırı Kızılay'dan ~120 km'yi geçmez; ötesi başka şehir/hatalı koordinat
 MAX_HOP_KM = 25       # iki ardışık durak/nokta arası bundan uzaksa çizgiyi orada kes
 SPIKE_KM = 10         # iki komşusundan da bu kadar uzak tek nokta = hatalı koordinat, at
-COLUMNS = ["sehir", "ad", "kod", "mod", "yon", "asama", "kaynak", "kaynak_dosya", "geometry"]
+COLUMNS = ["sehir", "ad", "kod", "mod", "yon", "asama", "kaynak", "kaynak_dosya", "konum", "geometry"]
+ESTIMATED_SOURCES = {"enterpolasyon", "ekstrapolasyon"}  # iki gerçek durak arasına eşit aralıkla konmuş tahmini konumlar
 
 
 def load(path: Path):
@@ -182,6 +183,7 @@ def build(network: dict, geometry: dict, source_label: str) -> tuple[gpd.GeoData
             "asama": None,
             "kaynak": "ego",
             "kaynak_dosya": source_label,
+            "konum": "tahmini" if stop.get("coordSource") in ESTIMATED_SOURCES else "gercek",
             "geometry": Point(coords[stop_id]),
         })
     report["stops_without_line"] = sum(1 for stop in stops if str(stop["id"]) not in stop_modes)
@@ -211,6 +213,7 @@ def build(network: dict, geometry: dict, source_label: str) -> tuple[gpd.GeoData
             "asama": "dogrulandi" if line.get("verified") else "dogrulanmadi",
             "kaynak": "ego",
             "kaynak_dosya": file_note,
+            "konum": None,
             "geometry": geom,
         })
     report.update(lines_geometry=from_geometry, lines_from_stops=from_stops, lines_skipped=skipped)
@@ -261,6 +264,7 @@ def main() -> None:
     print("Rapor")
     for key, value in report.items():
         print(f"  {key}: {value}")
+    print(f"  durak konumu:  {dict(Counter(stops['konum']))}")
     print(f"  durak modları: {dict(Counter(stops['mod']))}")
     print(f"  hat modları:   {dict(Counter(lines['mod']))}")
     print(f"  hat doğrulama: {dict(Counter(lines['asama']))}")

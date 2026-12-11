@@ -5,7 +5,7 @@ Kullanım:
 
 Çıktı (data/ altında):
   ankara_hat_bilgi.parquet     kod, ad, kalkis, varis, mesafe_km, sure_dk, tur, kaynak_dosya
-  ankara_saatler.parquet       kod, gun (hafta_ici|cumartesi|pazar), sira, saat
+  ankara_saatler.parquet       kod, gun (hafta_ici|cumartesi|pazar), sira, saat, not
   ankara_hat_duraklar.parquet  kod, sira, durak_no, durak_ad, adres
 
 Saatler önce HTML tablosundan okunur; tablo bulunamazsa düz yazı dosyasından
@@ -86,11 +86,18 @@ def tables_of(html: str) -> list[list[list[str]]]:
     return parser.tables
 
 
-def times_in(text: str) -> list[str]:
-    return [f"{int(h):02d}:{m}" for h, m in TIME.findall(text)]
+def times_in(text: str) -> list[tuple[str, str]]:
+    """(HH:MM, not) çiftleri; not = saatin yanındaki açıklama (ör. 'KARAOĞLAN MH.GİDER')."""
+    found = list(TIME.finditer(text))
+    out = []
+    for i, m in enumerate(found):
+        end = found[i + 1].start() if i + 1 < len(found) else len(text)
+        note = re.sub(r"\s+", " ", text[m.end() : end]).strip(" -–\t\n")
+        out.append((f"{int(m.group(1)):02d}:{m.group(2)}", note))
+    return out
 
 
-def schedule_from_tables(tables) -> dict[str, list[str]] | None:
+def schedule_from_tables(tables) -> dict[str, list[tuple[str, str]]] | None:
     for rows in tables:
         for index, row in enumerate(rows):
             folded = [fold(cell) for cell in row]
@@ -109,7 +116,7 @@ def schedule_from_tables(tables) -> dict[str, list[str]] | None:
     return None
 
 
-def schedule_from_text(text: str) -> dict[str, list[str]] | None:
+def schedule_from_text(text: str) -> dict[str, list[tuple[str, str]]] | None:
     """Yedek yol: 'Hafta içi Cumartesi Pazar' başlığından 'Geçtiği Güzergahlar'a kadar
     iki ya da daha çok boş satırla ayrılmış üç blok."""
     match = re.search(r"Hafta\s*i[çc]i\s+Cumartesi\s+Pazar", text)
@@ -215,8 +222,8 @@ def main() -> None:
         schedule = result["schedule"] or {}
         total = 0
         for day in DAYS:
-            for order, hhmm in enumerate(schedule.get(day, []), 1):
-                time_rows.append({"kod": code, "gun": day, "sira": order, "saat": hhmm})
+            for order, (hhmm, note) in enumerate(schedule.get(day, []), 1):
+                time_rows.append({"kod": code, "gun": day, "sira": order, "saat": hhmm, "not": note})
                 total += 1
         if total == 0:
             problems.append(f"{path.name}: saat bulunamadı ({result['method']})")

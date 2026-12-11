@@ -422,6 +422,7 @@ function closeCard() {
   if (map.getSource("focus")) {
     map.getSource("focus").setData({ type: "FeatureCollection", features: [] });
   }
+  dimLines(false);
 }
 
 function ensureLayer(kind) {
@@ -434,9 +435,20 @@ function ensureLayer(kind) {
   }
 }
 
+// Bir kayıt seçiliyken diğer hatlar soluklaşır; seçili hat kırmızı vurguyla öne çıkar.
+let defaultLineOpacity = null;
+function dimLines(dim) {
+  if (!map.getLayer("hatlar-line")) return;
+  if (defaultLineOpacity === null) defaultLineOpacity = map.getPaintProperty("hatlar-line", "line-opacity");
+  map.setPaintProperty("hatlar-line", "line-opacity", dim ? 0.1 : defaultLineOpacity);
+}
+
 function showFocus(collection) {
   const source = map.getSource("focus");
+  const features = collection && collection.features ? collection.features : [];
+  const hasLine = features.some((f) => f.geometry && /LineString/.test(f.geometry.type));
   if (source) source.setData(collection || { type: "FeatureCollection", features: [] });
+  dimLines(hasLine);
 }
 
 function flyPadding() {

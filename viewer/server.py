@@ -37,7 +37,7 @@ SCHOOLS = {
 }
 HOSPITALS = {"hospital", "general_hospital", "specialty_hospital"}
 
-TRANSIT_COLUMNS = ["ad", "kod", "mod", "yon", "kaynak"]
+TRANSIT_COLUMNS = ["ad", "kod", "mod", "yon", "kaynak", "kaynak_dosya"]
 STORE: dict[tuple[str, str], gpd.GeoDataFrame] = {}
 SEARCH: dict[str, list[dict]] = {}
 MAHALLE: dict[str, gpd.GeoDataFrame] = {}
@@ -45,6 +45,10 @@ SOKAK: dict[str, gpd.GeoDataFrame] = {}
 SOKAK_GRUPLARI: dict[str, dict[str, dict]] = {}
 # Hareket saatleri (scripts/parse_ego_schedules.py çıktısı): şehir -> {bilgi, saatler, duraklar, durak_hatlari}
 SCHEDULES: dict[str, dict] = {}
+GEOMETRY_LABELS = {
+    "yola_oturtuldu": "yola oturtuldu (yol ağından hesaplandı)",
+    "durak_sirasi": "durakları düz çizgiyle birleştirir (güzergâh yaklaşık)",
+}
 DAY_LABELS = {"hafta_ici": "Hafta içi", "cumartesi": "Cumartesi", "pazar": "Pazar"}
 
 MODE_LABELS = {
@@ -460,6 +464,12 @@ def _nearby_stops(city: str, lng: float, lat: float, limit: int = 5, radius_m: f
     return ranked[:limit]
 
 
+def _geometry_label(value: str | None) -> str | None:
+    if not value:
+        return None
+    return GEOMETRY_LABELS.get(value, "arşiv güzergâhı")
+
+
 def _schedule_of(city: str, kod: str | None) -> dict | None:
     data = SCHEDULES.get(city)
     if not data or not kod or kod not in data["bilgi"]:
@@ -611,6 +621,7 @@ def _detail(city: str, item: str) -> dict:
         "kod": kod,
         "yon": " · ".join(directions),
         "kategori": names[0] if names else None,
+        "geometri": _geometry_label(_text(first.get("kaynak_dosya"))),
         "lines": [{"id": f"hat:{kod}", "kod": kod, "label": _join(kod, _mode_label(_text(first["mod"])))}] if kod else [],
         "schedule": _schedule_of(city, kod),
         "source": SOURCE_LABELS.get(kaynak or "", kaynak or "Yerel kayıt"),

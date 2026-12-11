@@ -551,6 +551,11 @@ function renderCard(detail) {
   document.querySelector("#card-title").textContent = detail.title || "Kayıt";
   const meta = [detail.kategori, detail.kod && detail.kod !== detail.title ? detail.kod : "", detail.yon].filter(Boolean);
   document.querySelector("#card-meta").textContent = meta.join(" · ");
+  const geo = document.querySelector("#card-geo");
+  if (geo) {
+    geo.hidden = !detail.geometri;
+    geo.textContent = detail.geometri ? `Güzergâh: ${detail.geometri}` : "";
+  }
   const lines = document.querySelector("#card-lines");
   const linesLabel = document.querySelector("#card-lines-label");
   const hideLines = detail.kind === "sokak" || detail.kind === "mahalle";

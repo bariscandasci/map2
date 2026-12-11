@@ -129,3 +129,4 @@ fieldset label { margin: 6px 0; }
 .sched-time small { display: block; color: #92400e; font-size: 10px; max-width: 150px; }
 .sched-none { color: #6b7280; font-size: 12px; }
 .sched-stops { margin: 0; padding-left: 22px; max-height: 240px; overflow-y: auto; font-size: 12px; line-height: 1.6; }
+#card-geo { margin: 4px 0 0; color: #92400e; font-size: 12px; }

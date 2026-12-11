@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
 import sys
 from collections import Counter
@@ -44,6 +45,10 @@ MODE_ALIASES = {
 }
 # Bir durak birden çok hatta geçerse en "ağır" modu alır.
 MODE_PRIORITY = ["metro", "tramvay", "banliyo", "metrobus", "funikuler", "otobus", "diger"]
+KIZILAY = (32.854, 39.921)
+MAX_RADIUS_KM = 130   # Ankara il sınırı Kızılay'dan ~120 km'yi geçmez; ötesi başka şehir/hatalı koordinat
+MAX_HOP_KM = 25       # iki ardışık durak/nokta arası bundan uzaksa çizgiyi orada kes
+SPIKE_KM = 10         # iki komşusundan da bu kadar uzak tek nokta = hatalı koordinat, at
 COLUMNS = ["sehir", "ad", "kod", "mod", "yon", "asama", "kaynak", "kaynak_dosya", "geometry"]
 
 
@@ -72,19 +77,61 @@ def valid_coord(lat, lng) -> bool:
     return 35 <= lat <= 43 and 25 <= lng <= 45  # Türkiye kutusu; yer değiştirmiş enlem/boylamı yakalar
 
 
-def line_geometry(raw):
-    """[[enlem, boylam], ...] ya da bu listelerin listesi -> shapely çizgi."""
-    if not raw:
-        return None
-    parts = raw if isinstance(raw[0][0], (list, tuple)) else [raw]
-    lines = []
-    for part in parts:
-        points = [(float(lng), float(lat)) for lat, lng in part if valid_coord(lat, lng)]
-        if len(points) >= 2:
-            lines.append(LineString(points))
+def km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """(boylam, enlem) iki nokta arası yaklaşık km."""
+    dx = (b[0] - a[0]) * 111.32 * math.cos(math.radians((a[1] + b[1]) / 2))
+    dy = (b[1] - a[1]) * 110.57
+    return math.hypot(dx, dy)
+
+
+def in_province(point: tuple[float, float]) -> bool:
+    return km(point, KIZILAY) <= MAX_RADIUS_KM
+
+
+def clean_points(points: list[tuple[float, float]], stats: Counter) -> list[list[tuple[float, float]]]:
+    """İl dışı noktaları, tek başına sıçrayan hatalı noktaları atar; çok uzun adımlarda çizgiyi böler."""
+    kept = [pt for pt in points if in_province(pt)]
+    stats["points_outside"] += len(points) - len(kept)
+    changed = True
+    while changed and len(kept) >= 3:
+        changed = False
+        for i in range(1, len(kept) - 1):
+            before, after = km(kept[i - 1], kept[i]), km(kept[i], kept[i + 1])
+            if before > SPIKE_KM and after > SPIKE_KM and km(kept[i - 1], kept[i + 1]) < min(before, after) * 0.5:
+                del kept[i]
+                stats["points_spike"] += 1
+                changed = True
+                break
+    parts: list[list[tuple[float, float]]] = []
+    current: list[tuple[float, float]] = []
+    for pt in kept:
+        if current and km(current[-1], pt) > MAX_HOP_KM:
+            parts.append(current)
+            current = []
+            stats["segments_cut"] += 1
+        current.append(pt)
+    parts.append(current)
+    return [part for part in parts if len(part) >= 2]
+
+
+def to_geometry(parts: list[list[tuple[float, float]]]):
+    lines = [LineString(part) for part in parts]
     if not lines:
         return None
     return lines[0] if len(lines) == 1 else MultiLineString(lines)
+
+
+def line_geometry(raw, stats: Counter | None = None):
+    """[[enlem, boylam], ...] ya da bu listelerin listesi -> shapely çizgi."""
+    if not raw:
+        return None
+    stats = stats if stats is not None else Counter()
+    parts = raw if isinstance(raw[0][0], (list, tuple)) else [raw]
+    pieces: list[list[tuple[float, float]]] = []
+    for part in parts:
+        points = [(float(lng), float(lat)) for lat, lng in part if valid_coord(lat, lng)]
+        pieces.extend(clean_points(points, stats))
+    return to_geometry(pieces)
 
 
 def build(network: dict, geometry: dict, source_label: str) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, dict]:
@@ -92,11 +139,23 @@ def build(network: dict, geometry: dict, source_label: str) -> tuple[gpd.GeoData
     lines = as_list(network.get("lines"))
     report: dict = {"stops_in": len(stops), "lines_in": len(lines)}
 
+    stats: Counter = Counter()
+    # OSM'den gelen demiryolu ilişkileri ("LINE 123…") EGO hattı değildir; atla.
+    osm_lines = [line for line in lines if str(line.get("hatNo") or "").upper().startswith("LINE")]
+    lines = [line for line in lines if line not in osm_lines]
+    report["lines_osm_dropped"] = len(osm_lines)
+
     coords: dict[str, tuple[float, float]] = {}
+    far = 0
     for stop in stops:
         if valid_coord(stop.get("lat"), stop.get("lng")):
-            coords[str(stop["id"])] = (float(stop["lng"]), float(stop["lat"]))
-    report["stops_no_coord"] = len(stops) - len(coords)
+            point = (float(stop["lng"]), float(stop["lat"]))
+            if in_province(point):
+                coords[str(stop["id"])] = point
+            else:
+                far += 1
+    report["stops_no_coord"] = len(stops) - len(coords) - far
+    report["stops_outside_province"] = far
 
     stop_modes: dict[str, set[str]] = {}
     for line in lines:
@@ -104,10 +163,13 @@ def build(network: dict, geometry: dict, source_label: str) -> tuple[gpd.GeoData
         for stop_id in line.get("stopIds") or []:
             stop_modes.setdefault(str(stop_id), set()).add(mode)
 
+    osm_only = {str(i) for line in osm_lines for i in line.get("stopIds") or []} - set(stop_modes)
+    report["stops_osm_rail_dropped"] = len(osm_only)
+
     stop_rows = []
     for stop in stops:
         stop_id = str(stop["id"])
-        if stop_id not in coords:
+        if stop_id not in coords or stop_id in osm_only:
             continue
         modes = stop_modes.get(stop_id, {"otobus"})
         mode = next(item for item in MODE_PRIORITY if item in modes)
@@ -127,14 +189,14 @@ def build(network: dict, geometry: dict, source_label: str) -> tuple[gpd.GeoData
     line_rows = []
     from_geometry = from_stops = skipped = 0
     for line in lines:
-        geom = line_geometry(geometry.get(str(line.get("id"))))
+        geom = line_geometry(geometry.get(str(line.get("id"))), stats)
         file_note = source_label
         if geom is not None:
             from_geometry += 1
         else:
             points = [coords[str(item)] for item in line.get("stopIds") or [] if str(item) in coords]
-            if len(points) >= 2:
-                geom = LineString(points)
+            geom = to_geometry(clean_points(points, stats))
+            if geom is not None:
                 file_note = "durak_sirasi"
                 from_stops += 1
             else:
@@ -152,6 +214,7 @@ def build(network: dict, geometry: dict, source_label: str) -> tuple[gpd.GeoData
             "geometry": geom,
         })
     report.update(lines_geometry=from_geometry, lines_from_stops=from_stops, lines_skipped=skipped)
+    report.update(dict(stats))
     stops_frame = gpd.GeoDataFrame(stop_rows, columns=COLUMNS, geometry="geometry", crs=4326)
     lines_frame = gpd.GeoDataFrame(line_rows, columns=COLUMNS, geometry="geometry", crs=4326)
     return stops_frame, lines_frame, report

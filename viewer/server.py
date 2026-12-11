@@ -43,6 +43,9 @@ SEARCH: dict[str, list[dict]] = {}
 MAHALLE: dict[str, gpd.GeoDataFrame] = {}
 SOKAK: dict[str, gpd.GeoDataFrame] = {}
 SOKAK_GRUPLARI: dict[str, dict[str, dict]] = {}
+# Hareket saatleri (scripts/parse_ego_schedules.py çıktısı): şehir -> {bilgi, saatler, duraklar, durak_hatlari}
+SCHEDULES: dict[str, dict] = {}
+DAY_LABELS = {"hafta_ici": "Hafta içi", "cumartesi": "Cumartesi", "pazar": "Pazar"}
 
 MODE_LABELS = {
     "otobus": "Otobüs",
@@ -133,8 +136,51 @@ def _load_places(city: str) -> gpd.GeoDataFrame:
     return frame.reset_index(drop=True)
 
 
+def _clean(value: object) -> object:
+    text = _text(value)
+    return text if text is not None else None
+
+
+def _load_schedules(city: str) -> None:
+    import pandas as pd
+
+    paths = {name: DATA_DIR / f"{city}_{name}.parquet" for name in ("hat_bilgi", "saatler", "hat_duraklar")}
+    if not all(path.exists() for path in paths.values()):
+        return
+    bilgi = pd.read_parquet(paths["hat_bilgi"])
+    saatler = pd.read_parquet(paths["saatler"])
+    duraklar = pd.read_parquet(paths["hat_duraklar"])
+    info = {
+        str(row["kod"]): {
+            "ad": _clean(row.get("ad")),
+            "kalkis": _clean(row.get("kalkis")),
+            "varis": _clean(row.get("varis")),
+            "mesafe_km": None if pd.isna(row.get("mesafe_km")) else float(row["mesafe_km"]),
+            "sure_dk": None if pd.isna(row.get("sure_dk")) else float(row["sure_dk"]),
+        }
+        for row in bilgi.to_dict("records")
+    }
+    times: dict[str, dict[str, list[dict]]] = {}
+    for row in saatler.sort_values(["kod", "gun", "sira"]).to_dict("records"):
+        times.setdefault(str(row["kod"]), {}).setdefault(row["gun"], []).append(
+            {"saat": row["saat"], "not": _clean(row.get("not")) or ""}
+        )
+    stops: dict[str, list[dict]] = {}
+    by_stop: dict[str, list[str]] = {}
+    for row in duraklar.sort_values(["kod", "sira"]).to_dict("records"):
+        kod = str(row["kod"])
+        no = str(row["durak_no"])
+        stops.setdefault(kod, []).append({"no": no, "ad": _clean(row.get("durak_ad")) or no, "adres": _clean(row.get("adres"))})
+        by_stop.setdefault(no, [])
+        if kod not in by_stop[no]:
+            by_stop[no].append(kod)
+    SCHEDULES[city] = {"bilgi": info, "saatler": times, "duraklar": stops, "durak_hatlari": by_stop}
+    print(f"  {city} hareket saatleri: {len(info):,} hat, {len(saatler):,} sefer")
+
+
 def load_store() -> None:
     for city in CITIES:
+        _load_schedules(city)
         for layer in ("duraklar", "hatlar"):
             frame = _load_transit(city, layer)
             _ = frame.sindex
@@ -414,6 +460,30 @@ def _nearby_stops(city: str, lng: float, lat: float, limit: int = 5, radius_m: f
     return ranked[:limit]
 
 
+def _schedule_of(city: str, kod: str | None) -> dict | None:
+    data = SCHEDULES.get(city)
+    if not data or not kod or kod not in data["bilgi"]:
+        return None
+    times = data["saatler"].get(kod, {})
+    return {
+        "info": data["bilgi"][kod],
+        "days": [{"key": key, "label": label, "times": times.get(key, [])} for key, label in DAY_LABELS.items()],
+        "stops": data["duraklar"].get(kod, []),
+    }
+
+
+def _exact_lines(city: str, stop_no: str | None) -> list[dict]:
+    data = SCHEDULES.get(city)
+    if not data or not stop_no:
+        return []
+    known = set(STORE[(city, "hatlar")]["kod"].dropna())
+    return [
+        {"id": f"hat:{kod}", "kod": kod, "label": kod}
+        for kod in data["durak_hatlari"].get(stop_no, [])
+        if kod in known
+    ]
+
+
 def _detail(city: str, item: str) -> dict:
     if ":" not in item:
         raise HTTPException(status_code=404, detail="Kayıt yok")
@@ -436,7 +506,7 @@ def _detail(city: str, item: str) -> dict:
             "kod": kod,
             "yon": _text(row["yon"]),
             "kategori": None,
-            "lines": _nearby_lines(city, lng, lat, 45),
+            "lines": _exact_lines(city, kod) or _nearby_lines(city, lng, lat, 45),
             "source": SOURCE_LABELS.get(kaynak or "", kaynak or "Yerel kayıt"),
             "lng": lng,
             "lat": lat,
@@ -542,6 +612,7 @@ def _detail(city: str, item: str) -> dict:
         "yon": " · ".join(directions),
         "kategori": names[0] if names else None,
         "lines": [{"id": f"hat:{kod}", "kod": kod, "label": _join(kod, _mode_label(_text(first["mod"])))}] if kod else [],
+        "schedule": _schedule_of(city, kod),
         "source": SOURCE_LABELS.get(kaynak or "", kaynak or "Yerel kayıt"),
         "lng": lng,
         "lat": lat,

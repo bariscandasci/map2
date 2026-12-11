@@ -464,6 +464,75 @@ function flyToDetail(detail) {
   map.flyTo({ center: [detail.lng, detail.lat], zoom: 16, essential: true, duration: 1300 });
 }
 
+function renderSchedule(detail) {
+  const box = document.querySelector("#card-extra");
+  box.replaceChildren();
+  const schedule = detail.schedule;
+  if (!schedule) return;
+  const el = (tag, text, className) => {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  };
+  const info = schedule.info || {};
+  const facts = [
+    info.kalkis ? `Kalkış: ${info.kalkis}` : "",
+    info.varis ? `Varış: ${info.varis}` : "",
+    info.mesafe_km != null ? `${info.mesafe_km} km` : "",
+    info.sure_dk != null ? `${info.sure_dk} dk` : "",
+  ].filter(Boolean);
+  if (info.ad) box.appendChild(el("p", info.ad, "sched-name"));
+  for (const fact of facts) box.appendChild(el("p", fact, "sched-fact"));
+
+  box.appendChild(el("p", "Hareket saatleri", "card-label"));
+  const days = schedule.days || [];
+  if (!days.some((day) => day.times.length)) {
+    box.appendChild(el("p", "Bu hat için saat bilgisi yayınlanmamış", "sched-fact"));
+  } else {
+    const tabs = el("div", null, "sched-tabs");
+    const grid = el("div", null, "sched-times");
+    const draw = (day) => {
+      grid.replaceChildren();
+      if (!day.times.length) grid.appendChild(el("span", "Sefer yok", "sched-none"));
+      for (const entry of day.times) {
+        const chip = el("span", entry.saat, "sched-time");
+        if (entry.not) {
+          chip.classList.add("has-note");
+          chip.title = entry.not;
+          const note = el("small", entry.not);
+          chip.appendChild(note);
+        }
+        grid.appendChild(chip);
+      }
+      for (const button of tabs.children) button.classList.toggle("active", button.dataset.key === day.key);
+    };
+    const today = new Date().getDay();
+    const defaultKey = today === 0 ? "pazar" : today === 6 ? "cumartesi" : "hafta_ici";
+    for (const day of days) {
+      const button = el("button", `${day.label} (${day.times.length})`);
+      button.type = "button";
+      button.dataset.key = day.key;
+      button.addEventListener("click", () => draw(day));
+      tabs.appendChild(button);
+    }
+    box.appendChild(tabs);
+    box.appendChild(grid);
+    draw(days.find((day) => day.key === defaultKey && day.times.length) || days.find((day) => day.times.length));
+  }
+
+  if (schedule.stops && schedule.stops.length) {
+    box.appendChild(el("p", `Duraklar (${schedule.stops.length})`, "card-label"));
+    const list = el("ol", null, "sched-stops");
+    for (const stop of schedule.stops) {
+      const item = el("li", stop.ad);
+      if (stop.adres) item.title = stop.adres;
+      list.appendChild(item);
+    }
+    box.appendChild(list);
+  }
+}
+
 function renderCard(detail) {
   card.hidden = false;
   document.querySelector("#card-kind").textContent = detail.kind_label || "";
@@ -498,6 +567,7 @@ function renderCard(detail) {
       }
     }
   }
+  renderSchedule(detail);
   document.querySelector("#card-source").textContent = detail.source || "—";
   document.querySelector("#card-coord").textContent = `${Number(detail.lat).toFixed(5)}, ${Number(detail.lng).toFixed(5)}`;
 }
